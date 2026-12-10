@@ -23,13 +23,6 @@ jobs:
       - name: Set up Python
         run: uv python install 3.11
 
-      - name: Get latest SDK version
-        id: sdk-version
-        run: |
-          LATEST=$(uv pip compile --quiet - <<< "openai-agents" | grep -oP "openai-agents==\K[0-9.]+")
-          echo "latest=$LATEST" >> $GITHUB_OUTPUT
-          echo "Latest SDK version: $LATEST"
-
       - name: Check last tested version
         id: last-tested
         run: |
@@ -42,9 +35,20 @@ jobs:
           echo "Last tested version: $TESTED"
 
       - name: Install dependencies with latest SDK
+        # Upgrade through the resolver (it rewrites uv.lock in this checkout only;
+        # the commit below stages just .last-tested-sdk-version). Installing on top
+        # with `uv pip install --upgrade` was undone by `uv run`, which re-syncs to
+        # the old lock, so the tests silently ran the locked SDK. It can also leave
+        # an inconsistent environment that no real install would produce.
+        run: uv sync --all-extras --upgrade-package openai-agents
+
+      - name: Read installed SDK version
+        id: sdk-version
+        # Record what was actually installed and tested, not what PyPI lists.
         run: |
-          uv sync --all-extras
-          uv pip install openai-agents --upgrade
+          LATEST=$(uv run python -c "import importlib.metadata as m; print(m.version('openai-agents'))")
+          echo "latest=$LATEST" >> $GITHUB_OUTPUT
+          echo "Installed openai-agents version: $LATEST"
 
       - name: Run tests
         run: uv run pytest --cov=src/openai_agents_context_compaction --cov-fail-under=90
@@ -68,8 +72,8 @@ jobs:
         uses: actions/github-script@v7
         with:
           script: |
-            const title = "Compatibility issue with openai-agents ${{ steps.sdk-version.outputs.latest }}";
-            const body = "The weekly compatibility check failed against openai-agents version ${{ steps.sdk-version.outputs.latest }}.\n\nPlease investigate and update the package as needed.\n\n[View workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})";
+            const title = "Compatibility issue with openai-agents ${{ steps.sdk-version.outputs.latest || '(install failed)' }}";
+            const body = "The weekly compatibility check failed against openai-agents version ${{ steps.sdk-version.outputs.latest || '(install failed)' }}.\n\nPlease investigate and update the package as needed.\n\n[View workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})";
 
             // Check if issue already exists
             const issues = await github.rest.issues.listForRepo({
